@@ -4,11 +4,13 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.config import BACKEND_DIR, get_settings
+from app.config import BACKEND_DIR, PROJECT_ROOT, get_settings
 from app.database import SessionLocal, init_db
 from app.seed.seed_db import seed_database
 from app.mcp_server import (
@@ -101,3 +103,45 @@ app.mount("/uploads", StaticFiles(directory=str(_uploads_dir)), name="uploads")
 @app.get("/api/health", tags=["health"])
 def health_check() -> dict[str, str]:
     return {"status": "ok", "app": settings.app_name}
+
+
+_RESERVED_SPA_PREFIXES = ("/api", "/mcp", "/uploads", "/assets", "/docs", "/redoc", "/openapi.json")
+_FRONTEND_DIST_DIR = (PROJECT_ROOT / "frontend" / "dist").resolve()
+_FRONTEND_ASSETS_DIR = _FRONTEND_DIST_DIR / "assets"
+_FRONTEND_INDEX_FILE = _FRONTEND_DIST_DIR / "index.html"
+
+
+def _is_reserved_backend_path(path: str) -> bool:
+    for prefix in _RESERVED_SPA_PREFIXES:
+        if path == prefix or path.startswith(f"{prefix}/"):
+            return True
+    return False
+
+
+if _FRONTEND_DIST_DIR.is_dir() and _FRONTEND_INDEX_FILE.is_file():
+    if _FRONTEND_ASSETS_DIR.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_FRONTEND_ASSETS_DIR)), name="frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    def serve_frontend_index() -> FileResponse:
+        return FileResponse(_FRONTEND_INDEX_FILE)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def spa_fallback_exception_handler(request: Request, exc: StarletteHTTPException):
+    """Serve built React SPA for unknown frontend GET/HEAD routes while preserving backend 404s."""
+    if (
+        exc.status_code == 404
+        and request.method in {"GET", "HEAD"}
+        and _FRONTEND_INDEX_FILE.is_file()
+        and not _is_reserved_backend_path(request.url.path)
+    ):
+        rel = request.url.path.lstrip("/")
+        if rel:
+            candidate = (_FRONTEND_DIST_DIR / rel).resolve()
+            if not candidate.is_relative_to(_FRONTEND_DIST_DIR):
+                return JSONResponse(status_code=404, content={"detail": "Not Found"})
+            if candidate.is_file():
+                return FileResponse(candidate)
+        return FileResponse(_FRONTEND_INDEX_FILE)
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
