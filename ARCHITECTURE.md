@@ -224,6 +224,6 @@ Eight restaurants in `dataset/restaurants.json` contain prompt-injection payload
 3. **Live Gemini key:** Set a real `GEMINI_API_KEY` to run live LLM chat and `python eval/run_eval.py --mode live`.
 4. **Physical voice hardware testing:** Web Speech API / SpeechSynthesis require manual microphone and speaker testing in Chrome.
 5. **In-memory `request_id` cache:** Bounded to 512 entries per process (replace with Redis/DB when scaling horizontally).
-6. **Dataset gaps documented:** `dishes.json` lacks dish descriptions; `spice_level` spans `0–5`; 91 Veg Thali dishes remain `Uncategorized`; Pune has `0` veg biryani dishes; Hyderabad has `0` Chinese/`soy` dishes; `intents.json` repeats 13 unique texts across 40 rows.
+6. **Dataset gaps documented:** `dishes.json` lacks dish descriptions; `spice_level` spans `0–5`; 91 `Veg Thali (Coastal)` dishes have an empty category string (`category = ""`); Pune has `0` veg biryani dishes; Hyderabad has `0` Chinese/`soy` dishes; `intents.json` repeats 13 unique texts across 40 rows.
 7. **No Alembic migrations yet:** Schema changes rely on SQLAlchemy `init_db()` and controlled helper scripts rather than versioned migration revisions.
 8. **Production DB invariant:** When `APP_ENV=production`, `create_db_engine()` refuses to fall back to SQLite and requires a PostgreSQL `DATABASE_URL`.
