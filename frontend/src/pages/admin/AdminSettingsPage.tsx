@@ -61,7 +61,7 @@ export function AdminSettingsPage() {
           ) : health ? (
             <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
               <HealthStat label="API Status" value={health.status.toUpperCase()} ok={health.status === "ok"} />
-              <HealthStat label="Database" value={health.database_connected ? `SQLite ${health.sqlite_version}` : "Down"} ok={health.database_connected} />
+              <HealthStat label="Database" value={health.database_connected ? formatDatabaseType(health.database_type) : "Down"} ok={health.database_connected} />
               <HealthStat label="Gemini API Key" value={health.gemini_api_key_configured ? `Configured (${health.gemini_model})` : "Missing"} ok={health.gemini_api_key_configured} />
               <HealthStat label="Order Simulator" value={health.order_simulator_enabled ? `On (${health.order_simulator_interval_seconds}s)` : "Off"} ok={health.order_simulator_enabled} />
               <HealthStat label="Owners / Admins" value={`${health.owners_count} / ${health.admins_count}`} ok />
@@ -106,13 +106,22 @@ export function AdminSettingsPage() {
             <h2 className="text-base font-bold text-ink">Initial Owner Provisioning</h2>
           </div>
           <p className="text-xs leading-relaxed text-ink-muted">
-            Create the initial OWNER account locally via environment variables (never exposed via HTTP and never hardcoded):
+            Create the initial OWNER account using environment variables (never exposed via HTTP and never hardcoded). Locally, run the CLI helper:
           </p>
           <pre className="overflow-x-auto rounded-xl bg-forest-900 p-4 text-[11px] text-forest-100">
 {`$env:OWNER_EMAIL="owner@example.com"
 $env:OWNER_PASSWORD="YourStrongOwnerPassword1!"
 python -m app.init_owner`}
           </pre>
+          <p className="text-xs leading-relaxed text-ink-muted">
+            On Render Free (without Shell access), temporarily set{" "}
+            <code className="font-mono">INIT_OWNER_ON_STARTUP=true</code> along with{" "}
+            <code className="font-mono">OWNER_EMAIL</code> and{" "}
+            <code className="font-mono">OWNER_PASSWORD</code>, deploy once, sign in at{" "}
+            <code className="font-mono">/login</code>, then remove{" "}
+            <code className="font-mono">OWNER_PASSWORD</code> and set{" "}
+            <code className="font-mono">INIT_OWNER_ON_STARTUP=false</code>.
+          </p>
         </section>
 
         <section className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-900">
@@ -127,6 +136,13 @@ python -m app.init_owner`}
       </div>
     </AdminLayout>
   );
+}
+
+function formatDatabaseType(dialect: string): string {
+  const normalized = (dialect || "").trim().toLowerCase();
+  if (normalized === "postgresql" || normalized === "postgres") return "PostgreSQL";
+  if (normalized === "sqlite") return "SQLite";
+  return dialect || "Connected";
 }
 
 function HealthStat({ label, value, ok }: { label: string; value: string; ok: boolean }) {

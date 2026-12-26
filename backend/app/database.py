@@ -1,4 +1,5 @@
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -7,9 +8,22 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
 
+# Stable 64-bit key for PostgreSQL startup advisory lock (init_db + seed + optional owner bootstrap).
+_PG_STARTUP_ADVISORY_LOCK_KEY = 72619042
+
 
 class Base(DeclarativeBase):
     """Base declarative class for all SQLAlchemy models."""
+
+
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize PostgreSQL URLs to use psycopg v3 while preserving SQLite URLs."""
+    url = raw_url.strip()
+    if url.startswith("postgres://"):
+        return url.replace("postgres://", "postgresql+psycopg://", 1)
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return url
 
 
 def _configure_sqlite_pragmas(dbapi_connection: Any, _connection_record: Any) -> None:
@@ -20,21 +34,40 @@ def _configure_sqlite_pragmas(dbapi_connection: Any, _connection_record: Any) ->
 
 
 def create_db_engine(database_url: str | None = None) -> Engine:
-    """Create a configured SQLAlchemy engine."""
-    url = database_url or get_settings().resolved_database_url
+    """Create a configured SQLAlchemy engine for SQLite or PostgreSQL."""
+    settings = get_settings()
+    url = normalize_database_url(database_url or settings.resolved_database_url)
+
+    # Never silently fall back to ephemeral SQLite in production.
+    if (
+        database_url is None
+        and settings.app_env.strip().lower() == "production"
+        and url.lower().startswith("sqlite")
+    ):
+        raise RuntimeError(
+            "Production environment (APP_ENV=production) requires a PostgreSQL DATABASE_URL; "
+            "SQLite fallback is disabled."
+        )
+
     connect_args: dict[str, Any] = {}
+    engine_kwargs: dict[str, Any] = {
+        "future": True,
+        "pool_pre_ping": True,
+    }
 
     if url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
         if url.startswith("sqlite:///") and url != "sqlite:///:memory:":
             db_path = Path(url[len("sqlite:///"):])
             db_path.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        # Recycle idle PostgreSQL connections so managed hosts (e.g., Render) don't drop them mid-request.
+        engine_kwargs["pool_recycle"] = 300
 
     db_engine = create_engine(
         url,
         connect_args=connect_args,
-        future=True,
-        pool_pre_ping=True,
+        **engine_kwargs,
     )
 
     if url.startswith("sqlite"):
@@ -43,25 +76,56 @@ def create_db_engine(database_url: str | None = None) -> Engine:
     return db_engine
 
 
+@contextmanager
+def startup_advisory_lock(target_engine: Engine | None = None) -> Iterator[None]:
+    """Serialize startup DDL/seeding across concurrent PostgreSQL workers; no-op on SQLite."""
+    eng = target_engine or engine
+    if eng.dialect.name != "postgresql":
+        yield
+        return
+
+    with eng.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": _PG_STARTUP_ADVISORY_LOCK_KEY})
+        try:
+            yield
+        finally:
+            conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": _PG_STARTUP_ADVISORY_LOCK_KEY})
+
+
+
 engine: Engine = create_db_engine()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
+
 def _ensure_user_role_column(target_engine: Engine) -> None:
-    """Safely add users.role and users.is_active columns to existing SQLite databases without losing data."""
+    """Safely add users.role and users.is_active columns."""
     inspector = inspect(target_engine)
     if "users" not in inspector.get_table_names():
         return
+
     cols = {c["name"] for c in inspector.get_columns("users")}
+    boolean_default = (
+        "TRUE" if target_engine.dialect.name == "postgresql" else "1"
+    )
+
     with target_engine.begin() as conn:
         if "role" not in cols:
             conn.execute(
-                text("ALTER TABLE users ADD COLUMN role VARCHAR(32) NOT NULL DEFAULT 'customer'")
+                text(
+                    "ALTER TABLE users ADD COLUMN role "
+                    "VARCHAR(32) NOT NULL DEFAULT 'customer'"
+                )
             )
+
         if "is_active" not in cols:
             conn.execute(
-                text("ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1")
+                text(
+                    "ALTER TABLE users ADD COLUMN is_active "
+                    f"BOOLEAN NOT NULL DEFAULT {boolean_default}"
+                )
             )
+
 
 
 def _ensure_user_role_column_width(target_engine: Engine) -> None:
@@ -70,7 +134,7 @@ def _ensure_user_role_column_width(target_engine: Engine) -> None:
     'restaurant_manager' is 18 characters; SQLite accepts it dynamically, but the
     declared schema width must be >= 32 for portability and accuracy.
     """
-    if not str(target_engine.url).startswith("sqlite"):
+    if target_engine.dialect.name != "sqlite":
         return
     with target_engine.connect() as conn:
         cols = conn.execute(text("PRAGMA table_info(users)")).fetchall()
@@ -174,26 +238,49 @@ def _ensure_restaurant_owner_column(target_engine: Engine) -> None:
             )
 
 
+
 def _ensure_dish_manager_columns(target_engine: Engine) -> None:
-    """Safely add category, is_available, and image_url columns to existing dishes tables."""
+    """Safely add category, is_available, and image_url columns."""
     inspector = inspect(target_engine)
     if "dishes" not in inspector.get_table_names():
         return
+
     cols = {c["name"] for c in inspector.get_columns("dishes")}
+    boolean_default = (
+        "TRUE" if target_engine.dialect.name == "postgresql" else "1"
+    )
+
     with target_engine.begin() as conn:
         if "category" not in cols:
-            conn.execute(text("ALTER TABLE dishes ADD COLUMN category VARCHAR(80) NOT NULL DEFAULT ''"))
+            conn.execute(
+                text(
+                    "ALTER TABLE dishes ADD COLUMN category "
+                    "VARCHAR(80) NOT NULL DEFAULT ''"
+                )
+            )
+
         if "description" not in cols:
-            conn.execute(text("ALTER TABLE dishes ADD COLUMN description TEXT"))
+            conn.execute(
+                text("ALTER TABLE dishes ADD COLUMN description TEXT")
+            )
+
         if "is_available" not in cols:
-            conn.execute(text("ALTER TABLE dishes ADD COLUMN is_available BOOLEAN NOT NULL DEFAULT 1"))
+            conn.execute(
+                text(
+                    "ALTER TABLE dishes ADD COLUMN is_available "
+                    f"BOOLEAN NOT NULL DEFAULT {boolean_default}"
+                )
+            )
+
         if "image_url" not in cols:
-            conn.execute(text("ALTER TABLE dishes ADD COLUMN image_url VARCHAR(500)"))
+            conn.execute(
+                text("ALTER TABLE dishes ADD COLUMN image_url VARCHAR(500)")
+            )
 
 
 def _ensure_orders_rejected_status(target_engine: Engine) -> None:
     """Safely rebuild SQLite orders table if its CHECK constraint lacks 'REJECTED' or 'READY_FOR_PICKUP'."""
-    if not str(target_engine.url).startswith("sqlite"):
+    if target_engine.dialect.name != "sqlite":
         return
     with target_engine.connect() as conn:
         row = conn.execute(

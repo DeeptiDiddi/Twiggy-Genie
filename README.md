@@ -65,8 +65,9 @@ Never commit your actual `.env` file or expose API keys and secrets.
 | `DELIVERY_BASE_FEE` | Base delivery fee in INR | `25` |
 | `DELIVERY_FEE_PER_KM` | Distance-based delivery fee | `5` |
 | `HIGH_VALUE_ORDER_THRESHOLD` | High-value order threshold in INR | `2000` |
-| `ORDER_SIMULATOR_ENABLED` | Enable order status simulator | `true` |
-| `ORDER_SIMULATOR_INTERVAL_SECONDS` | Simulator transition interval | `5.0` |
+| `ORDER_SIMULATOR_ENABLED` | Enable dev-only order status simulator | `false` |
+| `ORDER_SIMULATOR_INTERVAL_SECONDS` | Simulator transition interval | `15.0` |
+| `INIT_OWNER_ON_STARTUP` | Opt-in one-time OWNER bootstrap on Render Free | `false` |
 | `GEMINI_API_KEY` | Gemini API key | Your API key |
 | `GEMINI_MODEL` | Gemini model | `gemini-2.5-flash` |
 | `GEMINI_TIMEOUT_SECONDS` | Gemini request timeout | `30.0` |
@@ -74,7 +75,7 @@ Never commit your actual `.env` file or expose API keys and secrets.
 | `MCP_SERVER_URL` | Optional remote MCP server URL | Blank for in-process mode |
 | `CORS_ORIGINS` | Allowed frontend origins | Local frontend URLs |
 
-For production, configure a persistent, strong `JWT_SECRET_KEY`. Never use placeholder secrets in production.
+For production (e.g., Render Docker Web Service), configure a PostgreSQL `DATABASE_URL`, `APP_ENV=production`, and a persistent, strong `JWT_SECRET_KEY`. The backend refuses to start in production without `JWT_SECRET_KEY` or if `DATABASE_URL` points to SQLite. Never use placeholder secrets in production.
 
 Generate a random secret locally with:
 
@@ -239,11 +240,13 @@ cd backend
 python -m pytest -v
 ```
 
-The README previously recorded this test run for Modules 1–5:
+Latest verified backend test run (`cd backend; python -m pytest -v`):
 
-**62 passed, 0 failed, 2 warnings in 47.04 seconds.**
+**153 passed, 0 failed, 4 skipped, 2 warnings in 481.58 seconds.**
 
-This is a historical result, not a claim about the latest test run. Update this section after running the current test suite.
+- The `4` skipped tests are live PostgreSQL integration tests in `backend/tests/test_postgres_orders_checkout.py`, which require `TEST_DATABASE_URL` to be set.
+- Frontend voice utility tests (`cd frontend; node --test tests/speechUtils.test.mjs`): **6/6 test groups passed.**
+- Frontend production build (`cd frontend; npm run build`): **`tsc -b && vite build` passed (`0` errors).**
 
 ## Frontend Build
 
@@ -304,7 +307,7 @@ The evaluation report and results are available here:
 | Layer | Technologies |
 |---|---|
 | Backend | Python, FastAPI, SQLAlchemy |
-| Database | SQLite |
+| Database | SQLite (local/tests), PostgreSQL (`psycopg` v3 on Render) |
 | AI | Gemini |
 | Agent integration | MCP, Python MCP SDK |
 | Frontend | React, TypeScript, Vite |

@@ -11,7 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import BACKEND_DIR, PROJECT_ROOT, get_settings
-from app.database import SessionLocal, init_db
+from app.database import SessionLocal, init_db, startup_advisory_lock
+from app.init_owner import bootstrap_owner_on_startup
 from app.seed.seed_db import seed_database
 from app.mcp_server import (
     MCPDispatchMiddleware,
@@ -35,16 +36,22 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize DB tables, seed dataset idempotently, run MCP, and start the order simulator."""
-    init_db()
+    """Initialize DB tables, seed dataset idempotently, optionally bootstrap OWNER, and run MCP."""
     session_factory = getattr(fastapi_app.state, "db_session_factory", SessionLocal)
-    try:
-        with session_factory() as db:
-            report = seed_database(db, dataset_dir=None, fmt="auto")
-        logger.info("\n%s", report.format_text())
-    except Exception:
-        logger.exception("Automatic dataset seeding failed during application startup.")
-        raise
+    with startup_advisory_lock():
+        init_db()
+        try:
+            with session_factory() as db:
+                report = seed_database(db, dataset_dir=None, fmt="auto")
+            logger.info("\n%s", report.format_text())
+        except Exception:
+            logger.exception("Automatic dataset seeding failed during application startup.")
+            raise
+        try:
+            bootstrap_owner_on_startup(session_factory=session_factory)
+        except Exception:
+            logger.exception("Initial OWNER startup bootstrap failed.")
+            raise
     simulator_task: asyncio.Task[None] | None = None
     is_dev_env = settings.app_env.strip().lower() in {"development", "dev"}
     if settings.order_simulator_enabled and is_dev_env:

@@ -750,7 +750,7 @@ export interface SystemHealthResponse {
   environment: string;
   server_time_utc: string;
   python_version: string;
-  sqlite_version: string;
+  database_type: string;
   database_connected: boolean;
   restaurants_count: number;
   dishes_count: number;

@@ -83,6 +83,12 @@ def _get_scoped_db_and_user() -> tuple[Session, User]:
     if user is None:
         db.close()
         raise _tool_error(401, "Authenticated user not found.")
+    if not getattr(user, "is_active", True):
+        db.close()
+        raise _tool_error(
+            403,
+            "This account has been deactivated. Contact a platform administrator.",
+        )
     return db, user
 
 
@@ -481,6 +487,16 @@ class MCPDispatchMiddleware:
                     {"error": "unauthorized", "detail": "Authenticated user not found."},
                     status_code=401,
                     headers={"WWW-Authenticate": "Bearer"},
+                )
+                await resp(scope, receive, send)
+                return
+            if not getattr(user, "is_active", True):
+                resp = JSONResponse(
+                    {
+                        "error": "forbidden",
+                        "detail": "This account has been deactivated. Contact a platform administrator.",
+                    },
+                    status_code=403,
                 )
                 await resp(scope, receive, send)
                 return

@@ -269,3 +269,59 @@ def test_approval_status_and_dish_availability_filtered_across_catalog_cart_and_
     # Re-approving restores R010 everywhere
     assert client.patch("/api/admin/restaurants/R010", headers=owner_h, json={"approval_status": "approved"}).status_code == 200
     assert client.get("/api/restaurants/R010/menu").status_code == 200
+
+
+def test_place_order_rechecks_approval_and_availability_after_preview(p4_env):
+    """If restaurant approval or dish availability changes after preview, place_order must return 409."""
+    from app.models.order import Order
+    from sqlalchemy import func, select
+
+    client, Session = p4_env
+    owner_h = _login(client, "p4-owner@example.com", "P4OwnerPass1!")
+    multi_h = _login(client, "p4-multi@example.com", "P4MultiMgr1!")
+    cust_h = _login(client, "p4-cust@example.com", "P4Customer1!")
+
+    # Create available dish on R010, add to cart, and preview
+    created = client.post(
+        "/api/restaurant/menu?restaurant_id=R010",
+        headers=multi_h,
+        json={
+            "id": "D9802",
+            "name": "Post-Preview Guard Idli",
+            "category": "Tiffin",
+            "veg_type": "veg",
+            "jain_friendly": True,
+            "spice_level": 1,
+            "allergens": [],
+            "price": 100,
+            "prep_minutes": 10,
+            "rating": 4.5,
+            "is_available": True,
+        },
+    )
+    assert created.status_code == 201
+    assert client.post("/api/cart/items", headers=cust_h, json={"dish_id": "D9802", "quantity": 1}).status_code == 201
+    prev = client.post("/api/orders/preview", headers=cust_h, json={"delivery_address": "Hyderabad"})
+    assert prev.status_code == 200
+    conf_id = prev.json()["confirmation_id"]
+
+    # 1. Dish becomes unavailable AFTER preview -> place_order rejected (409)
+    assert client.patch("/api/restaurant/menu/D9802", headers=multi_h, json={"is_available": False}).status_code == 200
+    r_unavail = client.post("/api/orders", headers=cust_h, json={"confirmation_id": conf_id, "confirmed": True})
+    assert r_unavail.status_code == 409
+    assert "no longer available" in r_unavail.json()["detail"].lower()
+
+    # 2. Re-enable dish, reject restaurant AFTER preview -> place_order rejected (409)
+    assert client.patch("/api/restaurant/menu/D9802", headers=multi_h, json={"is_available": True}).status_code == 200
+    assert client.patch("/api/admin/restaurants/R010", headers=owner_h, json={"approval_status": "rejected"}).status_code == 200
+    r_unapproved = client.post("/api/orders", headers=cust_h, json={"confirmation_id": conf_id, "confirmed": True})
+    assert r_unapproved.status_code == 409
+    assert "not currently approved" in r_unapproved.json()["detail"].lower()
+
+    with Session() as db:
+        assert db.scalar(select(func.count()).select_from(Order)) == 0
+
+    # 3. Re-approve -> placement succeeds (201)
+    assert client.patch("/api/admin/restaurants/R010", headers=owner_h, json={"approval_status": "approved"}).status_code == 200
+    r_ok = client.post("/api/orders", headers=cust_h, json={"confirmation_id": conf_id, "confirmed": True})
+    assert r_ok.status_code == 201

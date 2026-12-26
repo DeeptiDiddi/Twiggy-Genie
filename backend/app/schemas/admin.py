@@ -386,7 +386,7 @@ class SystemHealthResponse(BaseModel):
     environment: str
     server_time_utc: datetime
     python_version: str
-    sqlite_version: str
+    database_type: str
     database_connected: bool
     restaurants_count: int
     dishes_count: int

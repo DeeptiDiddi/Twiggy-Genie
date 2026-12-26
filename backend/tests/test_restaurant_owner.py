@@ -115,13 +115,23 @@ def test_full_restaurant_owner_isolation_and_lifecycle(rest_env):
     a1 = client.post(
         "/api/admin/restaurants/R010/assign-owner",
         headers=oh,
-        json={"email": "r010@resttest.example.com", "password": "StrongRestOwner1!", "full_name": "R010 Owner"},
+        json={
+            "email": "r010@resttest.example.com",
+            "password": "StrongRestOwner1!",
+            "full_name": "R010 Owner",
+            "role": "restaurant_owner",
+        },
     )
     assert a1.status_code == 200 and a1.json()["owner_email"] == "r010@resttest.example.com"
     a2 = client.post(
         "/api/admin/restaurants/R001/assign-owner",
         headers=oh,
-        json={"email": "r001@resttest.example.com", "password": "StrongRestOwner2!", "full_name": "R001 Owner"},
+        json={
+            "email": "r001@resttest.example.com",
+            "password": "StrongRestOwner2!",
+            "full_name": "R001 Owner",
+            "role": "restaurant_owner",
+        },
     )
     assert a2.status_code == 200 and a2.json()["owner_email"] == "r001@resttest.example.com"
 

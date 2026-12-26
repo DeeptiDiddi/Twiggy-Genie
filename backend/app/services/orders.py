@@ -341,6 +341,18 @@ def place_order(
     if restaurant.id != confirmation.restaurant_id:
         raise OrderError(409, "Cart changed after preview. Please preview the order again.")
 
+    if (getattr(restaurant, "approval_status", "approved") or "approved") != "approved":
+        raise OrderError(
+            409,
+            f"Restaurant '{restaurant.name}' is not currently approved for customer orders.",
+        )
+    for d, _ in pairs:
+        if not getattr(d, "is_available", True):
+            raise OrderError(
+                409,
+                f"Dish '{d.name}' is no longer available. Remove it from your cart before ordering.",
+            )
+
     # Full backend safety revalidation before placement
     safety = validate_cart_items_safety(pairs, user)
     if not safety.is_safe:

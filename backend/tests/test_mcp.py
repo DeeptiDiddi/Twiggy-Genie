@@ -403,3 +403,105 @@ def test_track_and_cancel_order_ownership_and_rules(mcp_env):
 
     is_err, c_late = _call_tool(client, tok_a, "cancel_order", {"order_id": oid2})
     assert is_err and c_late["status_code"] == 409
+
+
+def test_mcp_rejects_deactivated_user(mcp_env):
+    """A deactivated account must receive 403 on /mcp even with an unexpired JWT."""
+    from app.models import User
+
+    client, Session = mcp_env
+    token = _create_eval_token(client, diet="veg")
+    user_id = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).json()["id"]
+
+    with Session() as db:
+        u = db.get(User, user_id)
+        assert u is not None
+        u.is_active = False
+        db.add(u)
+        db.commit()
+
+    resp = _mcp_rpc(client, token, "tools/list", {})
+    assert resp.status_code == 403
+    assert "deactivated" in resp.json()["detail"].lower()
+
+
+def test_mcp_input_validation_and_edge_cases(mcp_env):
+    """Verify invalid arguments, missing coords, unavailable dishes, unapproved restaurants, and cross-cart rules."""
+    client, Session = mcp_env
+    tok_no_coords = _create_eval_token(client, diet="nonveg", lat=None, lng=None)
+    # Clear profile coords explicitly in DB
+    from app.models import User
+    uid = client.get("/api/auth/me", headers={"Authorization": f"Bearer {tok_no_coords}"}).json()["id"]
+    with Session() as db:
+        u = db.get(User, uid)
+        assert u is not None
+        u.lat = None
+        u.lng = None
+        db.add(u)
+        db.commit()
+
+    # 1. search_restaurants invalid ranges (422) and max_eta without coords (400)
+    for bad_args in (
+        {"min_rating": 6.0},
+        {"max_price": 0},
+        {"max_eta": 0},
+        {"limit": 0},
+        {"offset": -1},
+    ):
+        is_err, err = _call_tool(client, tok_no_coords, "search_restaurants", bad_args)
+        assert is_err and err["status_code"] == 422, f"Expected 422 for {bad_args}, got {err}"
+
+    is_err, err = _call_tool(client, tok_no_coords, "search_restaurants", {"max_eta": 30})
+    assert is_err and err["status_code"] == 400
+
+    # 2. get_menu blank restaurant_id (422)
+    is_err, err = _call_tool(client, tok_no_coords, "get_menu", {"restaurant_id": "   "})
+    assert is_err and err["status_code"] == 422
+
+    # 3. add_to_cart invalid inputs (422)
+    for bad_args in (
+        {"dish_id": "  ", "quantity": 1},
+        {"dish_id": "D0001", "quantity": 0},
+        {"dish_id": "D0001", "quantity": 51},
+    ):
+        is_err, err = _call_tool(client, tok_no_coords, "add_to_cart", bad_args)
+        assert is_err and err["status_code"] == 422, f"Expected 422 for {bad_args}, got {err}"
+
+    # 4. preview_order empty cart (400) and partial/out-of-range coords (422)
+    is_err, err = _call_tool(client, tok_no_coords, "preview_order", {})
+    assert is_err and err["status_code"] == 400
+    is_err, err = _call_tool(client, tok_no_coords, "preview_order", {"lat": 12.9})
+    assert is_err and err["status_code"] == 422
+    is_err, err = _call_tool(client, tok_no_coords, "preview_order", {"lat": 99.0, "lng": 77.5})
+    assert is_err and err["status_code"] == 422
+
+    # 5. cancel_order blank order_id (422)
+    is_err, err = _call_tool(client, tok_no_coords, "cancel_order", {"order_id": " "})
+    assert is_err and err["status_code"] == 422
+
+    # 6. Unavailable dish (409) and unapproved restaurant (409) blocked
+    open_dish_1 = _find_dish(Session, restaurant_open=True, restaurant_id="R001")
+    open_dish_2 = _find_dish(Session, restaurant_open=True, restaurant_id="R002")
+    with Session() as db:
+        d = db.get(Dish, open_dish_1.id)
+        d.is_available = False
+        r2 = db.get(Restaurant, open_dish_2.restaurant_id)
+        r2.approval_status = "pending"
+        db.commit()
+
+    is_err, err = _call_tool(client, tok_no_coords, "add_to_cart", {"dish_id": open_dish_1.id, "quantity": 1})
+    assert is_err and err["status_code"] == 409
+    is_err, err = _call_tool(client, tok_no_coords, "add_to_cart", {"dish_id": open_dish_2.id, "quantity": 1})
+    assert is_err and err["status_code"] == 409
+
+    # Restore R002 approval & test cross-restaurant cart conflict (409)
+    with Session() as db:
+        r2 = db.get(Restaurant, open_dish_2.restaurant_id)
+        r2.approval_status = "approved"
+        db.commit()
+
+    open_dish_3 = _find_dish(Session, restaurant_open=True, restaurant_id="R003")
+    is_err, _ = _call_tool(client, tok_no_coords, "add_to_cart", {"dish_id": open_dish_2.id, "quantity": 1})
+    assert not is_err
+    is_err, err = _call_tool(client, tok_no_coords, "add_to_cart", {"dish_id": open_dish_3.id, "quantity": 1})
+    assert is_err and err["status_code"] == 409

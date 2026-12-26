@@ -1290,7 +1290,6 @@ def owner_system_health(
     db: Annotated[Session, Depends(get_db)],
 ) -> SystemHealthResponse:
     """OWNER-only: live system health and configuration status (never exposes secret values)."""
-    import sqlite3
     import sys
 
     settings = get_settings()
@@ -1317,7 +1316,7 @@ def owner_system_health(
         environment=settings.app_env,
         server_time_utc=datetime.now(timezone.utc),
         python_version=sys.version.split()[0],
-        sqlite_version=sqlite3.sqlite_version,
+        database_type=db.get_bind().dialect.name,
         database_connected=True,
         restaurants_count=restaurants_count,
         dishes_count=dishes_count,
