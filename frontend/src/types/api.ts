@@ -724,6 +724,7 @@ export interface InvitationRead {
   created_at: string;
   email_sent?: boolean | null;
   dev_invite_token?: string | null;
+  manual_invite_url?: string | null;
 }
 
 export interface InvitationValidateResponse {

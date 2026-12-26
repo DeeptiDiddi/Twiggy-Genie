@@ -84,6 +84,7 @@ def _serialize_invitation(
     *,
     email_sent: bool | None = None,
     dev_invite_token: str | None = None,
+    manual_invite_url: str | None = None,
 ) -> "InvitationRead":
     rids = list(inv.restaurant_ids) if isinstance(inv.restaurant_ids, list) else []
     return InvitationRead(
@@ -101,6 +102,7 @@ def _serialize_invitation(
         created_at=as_utc(inv.created_at),
         email_sent=email_sent,
         dev_invite_token=dev_invite_token if _is_dev_env() else None,
+        manual_invite_url=manual_invite_url,
     )
 
 
@@ -149,6 +151,7 @@ class InvitationRead(BaseModel):
     created_at: datetime
     email_sent: Optional[bool] = None
     dev_invite_token: Optional[str] = None
+    manual_invite_url: Optional[str] = None
 
 
 class InvitationValidateResponse(BaseModel):
@@ -316,6 +319,7 @@ def admin_create_invitation(
         found_map,
         email_sent=email_sent,
         dev_invite_token=raw_token,
+        manual_invite_url=invite_url if not email_sent else None,
     )
 
 
@@ -374,6 +378,7 @@ def admin_resend_invitation(
         name_map,
         email_sent=email_sent,
         dev_invite_token=raw_token,
+        manual_invite_url=invite_url if not email_sent else None,
     )
 
 

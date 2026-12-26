@@ -302,7 +302,8 @@ def test_expired_revoked_and_smtp_failure_handling(inv_env):
         json={"token": rev_tok, "password": "StrongPassword1!"},
     ).status_code == 400
 
-    # SMTP failure reports email_sent=False honestly (never fakes success)
+    # SMTP failure reports email_sent=False honestly, returns manual_invite_url ONCE for authorized admin,
+    # and keeps dev_invite_token=None in production
     monkeypatch.setattr(inv_mod, "send_invitation_email", fake_send_fail)
     r_smtp = client.post(
         "/api/admin/invitations",
@@ -315,5 +316,60 @@ def test_expired_revoked_and_smtp_failure_handling(inv_env):
         },
     )
     assert r_smtp.status_code == 201
-    assert r_smtp.json()["email_sent"] is False
-    assert r_smtp.json()["dev_invite_token"] is None
+    smtp_body = r_smtp.json()
+    smtp_tok = captured[-1]
+    assert smtp_body["email_sent"] is False
+    assert smtp_body["dev_invite_token"] is None
+    assert smtp_body["manual_invite_url"] is not None
+    assert smtp_body["manual_invite_url"].endswith(f"/restaurant/login?invite_token={smtp_tok}")
+
+    # Resend with SMTP failure also returns manual_invite_url containing the NEW token (prod dev_invite_token stays None)
+    r_resend_fail = client.post(f"/api/admin/invitations/{smtp_body['id']}/resend", headers=oh)
+    assert r_resend_fail.status_code == 200
+    resend_body = r_resend_fail.json()
+    resend_tok = captured[-1]
+    assert resend_tok != smtp_tok
+    assert resend_body["email_sent"] is False
+    assert resend_body["dev_invite_token"] is None
+    assert resend_body["manual_invite_url"].endswith(f"/restaurant/login?invite_token={resend_tok}")
+
+    # Successful email send returns manual_invite_url=None
+    monkeypatch.setattr(inv_mod, "send_invitation_email", fake_send_ok)
+    r_resend_ok = client.post(f"/api/admin/invitations/{smtp_body['id']}/resend", headers=oh)
+    assert r_resend_ok.status_code == 200
+    assert r_resend_ok.json()["email_sent"] is True
+    assert r_resend_ok.json()["manual_invite_url"] is None
+    assert r_resend_ok.json()["dev_invite_token"] is None
+    latest_tok = captured[-1]
+
+    # Unauthorized callers cannot create or resend invitations
+    ch = _login(client, "p5-cust@example.com", "P5Customer1!")
+    assert client.post(f"/api/admin/invitations/{smtp_body['id']}/resend").status_code == 401
+    assert client.post(f"/api/admin/invitations/{smtp_body['id']}/resend", headers=ch).status_code == 403
+
+    # GET/list and revoke endpoints NEVER return manual_invite_url, dev_invite_token, or raw tokens
+    list_resp = client.get("/api/admin/invitations", headers=oh)
+    assert list_resp.status_code == 200
+    assert smtp_tok not in list_resp.text
+    assert resend_tok not in list_resp.text
+    assert latest_tok not in list_resp.text
+    for item in list_resp.json():
+        assert item["manual_invite_url"] is None
+        assert item["dev_invite_token"] is None
+
+    rev_resp = client.post(f"/api/admin/invitations/{smtp_body['id']}/revoke", headers=oh)
+    assert rev_resp.status_code == 200
+    assert rev_resp.json()["manual_invite_url"] is None
+    assert rev_resp.json()["dev_invite_token"] is None
+    assert latest_tok not in rev_resp.text
+
+    # Audit logs and DB rows never store raw tokens
+    with Session() as db:
+        inv_row = db.get(AccountInvitation, smtp_body["id"])
+        assert inv_row is not None
+        assert inv_row.token_hash not in (smtp_tok, resend_tok, latest_tok)
+        for log_row in db.scalars(select(AdminAuditLog)).all():
+            blob = str(log_row.details)
+            assert smtp_tok not in blob
+            assert resend_tok not in blob
+            assert latest_tok not in blob

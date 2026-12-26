@@ -64,6 +64,7 @@ export function RestaurantStaffPage({
     restaurant_ids: string[];
   }>({ full_name: "", email: "", restaurant_ids: [] });
   const [devInviteLink, setDevInviteLink] = useState<{ email: string; url: string } | null>(null);
+  const [manualInviteLink, setManualInviteLink] = useState<{ email: string; url: string } | null>(null);
   const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -223,12 +224,20 @@ export function RestaurantStaffPage({
         role: mode,
         restaurant_ids: inviteForm.restaurant_ids,
       });
-      if (created.dev_invite_token) {
+      if (created.manual_invite_url) {
+        setManualInviteLink({
+          email: created.email,
+          url: created.manual_invite_url,
+        });
+        setDevInviteLink(null);
+      } else if (created.dev_invite_token) {
+        setManualInviteLink(null);
         setDevInviteLink({
           email: created.email,
           url: `${window.location.origin}/restaurant/login?invite_token=${created.dev_invite_token}`,
         });
       } else {
+        setManualInviteLink(null);
         setDevInviteLink(null);
       }
       if (created.email_sent) {
@@ -236,7 +245,7 @@ export function RestaurantStaffPage({
       } else {
         notify(
           "info",
-          `Invitation created for ${created.email}. SMTP is not configured or delivery failed — no email was sent.`,
+          `Invitation created for ${created.email}. Email was not sent — copy the one-time link shown below.`,
         );
       }
       setInviteForm({ full_name: "", email: "", restaurant_ids: [] });
@@ -254,23 +263,47 @@ export function RestaurantStaffPage({
     setBusyInviteId(inv.id);
     try {
       const updated = await adminApi.resendInvitation(inv.id);
-      if (updated.dev_invite_token) {
+      if (updated.manual_invite_url) {
+        setManualInviteLink({
+          email: updated.email,
+          url: updated.manual_invite_url,
+        });
+        setDevInviteLink(null);
+      } else if (updated.dev_invite_token) {
+        setManualInviteLink(null);
         setDevInviteLink({
           email: updated.email,
           url: `${window.location.origin}/restaurant/login?invite_token=${updated.dev_invite_token}`,
         });
+      } else {
+        setManualInviteLink(null);
       }
       notify(
         updated.email_sent ? "success" : "info",
         updated.email_sent
           ? `Invitation resent to ${inv.email}. Previous link invalidated.`
-          : `New invitation token issued for ${inv.email} (previous invalidated). SMTP not configured.`,
+          : `New invitation token issued for ${inv.email} (previous invalidated). Copy the one-time link shown below.`,
       );
       await load();
     } catch (err) {
       notify("error", err instanceof ApiError ? err.message : "Could not resend invitation.");
     } finally {
       setBusyInviteId(null);
+    }
+  }
+
+  async function copyInviteLink(url: string, successMessage: string) {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard unavailable");
+      }
+      await navigator.clipboard.writeText(url);
+      notify("success", successMessage);
+    } catch {
+      notify(
+        "error",
+        "Could not copy automatically. Please select and copy the link manually.",
+      );
     }
   }
 
@@ -382,6 +415,37 @@ export function RestaurantStaffPage({
           </div>
         )}
 
+        {manualInviteLink && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+            <div className="space-y-0.5 min-w-0">
+              <p className="font-bold">
+                One-time invitation link for {manualInviteLink.email} (email not sent — shown once):
+              </p>
+              <p className="text-[11px] text-amber-900">
+                Copy and share this securely now. It cannot be retrieved again after you dismiss this banner or leave the page.
+              </p>
+              <p className="break-all font-mono text-[11px]">{manualInviteLink.url}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => copyInviteLink(manualInviteLink.url, "One-time invitation link copied.")}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold hover:bg-amber-100"
+              >
+                <Copy className="h-3 w-3" />
+                Copy Link
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualInviteLink(null)}
+                className="rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         {devInviteLink && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-950">
             <div className="space-y-0.5 min-w-0">
@@ -391,10 +455,7 @@ export function RestaurantStaffPage({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(devInviteLink.url);
-                  notify("info", "Development invite link copied.");
-                }}
+                onClick={() => copyInviteLink(devInviteLink.url, "Development invite link copied.")}
                 className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-white px-2.5 py-1 text-[11px] font-semibold hover:bg-blue-100"
               >
                 <Copy className="h-3 w-3" />

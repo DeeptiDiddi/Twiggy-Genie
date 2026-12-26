@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Edit2, Loader2, MailPlus, Plus, Power, Search, UserPlus, X } from "lucide-react";
+import { Copy, Edit2, Loader2, MailPlus, Plus, Power, Search, UserPlus, X } from "lucide-react";
 import { adminApi } from "../../api/admin";
 import { ApiError } from "../../api/client";
 import { AdminLayout } from "../../components/admin/AdminLayout";
@@ -34,6 +34,11 @@ export function AdminRestaurantsPage() {
     role: "restaurant_owner" | "restaurant_manager";
   }>({ email: "", full_name: "", role: "restaurant_manager" });
   const [sendingInvite, setSendingInvite] = useState(false);
+  const [manualInviteLink, setManualInviteLink] = useState<{
+    email: string;
+    restaurantName: string;
+    url: string;
+  } | null>(null);
   const [form, setForm] = useState({
     id: "",
     name: "",
@@ -195,6 +200,50 @@ export function AdminRestaurantsPage() {
       }
     >
       <div className="space-y-5">
+        {manualInviteLink && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-bold">
+                One-time invitation link for {manualInviteLink.email} ({manualInviteLink.restaurantName} — email not sent):
+              </p>
+              <p className="text-[11px] text-amber-900">
+                Copy and share this securely now. It cannot be retrieved again after you dismiss this banner or leave the page.
+              </p>
+              <p className="break-all font-mono text-[11px]">{manualInviteLink.url}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    if (!navigator.clipboard?.writeText) {
+                      throw new Error("Clipboard unavailable");
+                    }
+                    await navigator.clipboard.writeText(manualInviteLink.url);
+                    notify("success", "One-time invitation link copied.");
+                  } catch {
+                    notify(
+                      "error",
+                      "Could not copy automatically. Please select and copy the link manually.",
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold hover:bg-amber-100"
+              >
+                <Copy className="h-3 w-3" />
+                Copy Link
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualInviteLink(null)}
+                className="rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="tg-card flex flex-wrap items-center gap-3 p-4">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
@@ -591,11 +640,29 @@ export function AdminRestaurantsPage() {
                   role: inviteForm.role,
                   restaurant_ids: [inviteRest.id],
                 });
+                if (res.email_sent === false) {
+                  const fallbackUrl =
+                    res.manual_invite_url ||
+                    (res.dev_invite_token
+                      ? `${window.location.origin}/restaurant/login?invite_token=${res.dev_invite_token}`
+                      : null);
+                  if (fallbackUrl) {
+                    setManualInviteLink({
+                      email: res.email,
+                      restaurantName: inviteRest.name,
+                      url: fallbackUrl,
+                    });
+                  } else {
+                    setManualInviteLink(null);
+                  }
+                } else {
+                  setManualInviteLink(null);
+                }
                 notify(
                   res.email_sent ? "success" : "info",
                   res.email_sent
                     ? `Invitation email sent to ${res.email} for ${inviteRest.name}.`
-                    : `Invitation created for ${res.email} (${inviteRest.name}). SMTP not configured — view status in Owners/Managers.`,
+                    : `Invitation created for ${res.email} (${inviteRest.name}). Email was not sent — copy the one-time link shown above.`,
                 );
                 setInviteRest(null);
               } catch (err) {
