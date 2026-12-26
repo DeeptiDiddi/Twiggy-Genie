@@ -6,16 +6,43 @@ Twiggy Genie allows users to discover restaurants, explore menus, manage carts, 
 
 ## Project Features
 
-- FastAPI commerce API with SQLite and SQLAlchemy.
+- FastAPI commerce API with SQLite (local/tests) and PostgreSQL (`psycopg` v3 on Render).
 - Streamable HTTP MCP server at `/mcp`.
 - Genie AI Agent using Gemini function calling.
 - Eight MCP tools for restaurant discovery and order management.
-- Authentication and personalized dietary profiles.
-- Dietary and allergen filtering.
+- Multi-role authentication (`customer`, `owner`, `admin`, `restaurant_owner`, `restaurant_manager`) and personalized dietary profiles.
+- Dietary and allergen filtering with conservative handling of unknown ingredients.
 - Order preview and explicit confirmation before placement.
 - High-value order confirmation safeguards.
-- React, Vite, and Tailwind CSS frontend.
+- React, Vite, and Tailwind CSS frontend with separate Customer, Admin, and Restaurant portals.
 - Scripted end-to-end evaluation harness.
+
+### Feature Status
+
+Status below was verified directly against the current repository code (`backend/app/` and `frontend/src/`).
+
+| Feature | Status | Notes |
+|---|---|---|
+| Commerce API (auth, profile, catalog, cart, orders) | **Completed** | FastAPI routers in `backend/app/routers/`. |
+| Multi-role RBAC & separate portals (`/`, `/admin`, `/restaurant/dashboard`) | **Completed** | Backend role guards plus frontend route guards in `frontend/src/App.tsx`. |
+| MCP server (`/mcp`) with 8 tools & Bearer JWT auth | **Completed** | Streamable HTTP transport with per-user auth and deactivated-user rejection. |
+| Genie AI assistant (Gemini function calling) | **Completed** | Tool-calling loop, guardrails, and prompt-injection defenses. |
+| Order preview, explicit confirmation & high-value safeguard | **Completed** | Re-checks restaurant approval and dish availability inside `place_order()` before creation. |
+| Admin Console & Restaurant Owner/Manager portals | **Completed** | Approvals, multi-restaurant assignments, menu/order management, analytics, audit logs, OWNER-only admin/settings views. |
+| Secure invitation flow & one-time manual link fallback | **Completed** | Cryptographic single-use expiring tokens; returns `manual_invite_url` only to authorized creators when `email_sent` is `false`. |
+| Production deployment & PostgreSQL support | **Completed** | Multi-stage `Dockerfile`, idempotent startup seeding with advisory lock, and production refusal of SQLite fallback. |
+| Voice input / speech output (`en-IN` / `te-IN`) | **Partial** | Web Speech API hooks and unit tests (`6/6`) are implemented; physical Chrome microphone/speaker hardware testing is still pending. |
+| Allergen & ingredient verification | **Partial** | Backend blocks known conflicts and treats missing ingredient data as `UNKNOWN` (never `SAFE`), but seeded dishes are not externally allergen-certified. |
+| SMTP email delivery (invitations & password resets) | **Partial** | SMTP integration exists (`backend/app/services/email.py`), and manual copy-link fallback works for invitations, but automated email requires configured `SMTP_*` credentials. |
+| Live PostgreSQL order integration tests | **Partial** | Suite exists in `backend/tests/test_postgres_orders_checkout.py`, but requires `TEST_DATABASE_URL` to run (skipped when unset). |
+| Seeded dish categories | **Partial** | 2,909 unambiguous dishes are categorized; 91 Veg Thali dishes remain `Uncategorized`. |
+| Order notifications | **Partial** | In-app customer notifications API (`GET /api/orders/notifications`) is implemented; no push, SMS, email alerts, or WebSockets. |
+| Formal database migrations (Alembic) | **Partial** | Schema initialization is handled via SQLAlchemy `init_db()` and CLI helpers; no Alembic migration directory is configured. |
+| Online payment gateway (e.g., Razorpay / Stripe) | **Not Implemented** | Orders are recorded without live payment processing, refunds, or webhooks. |
+| Live GPS / map-based delivery rider tracking | **Not Implemented** | Distance/ETA is calculated heuristically (`backend/app/services/eta.py`); no live map or courier feed. |
+| Real-time WebSocket / push / SMS updates | **Not Implemented** | Status updates use REST polling/fetching rather than push sockets or SMS. |
+| Public restaurant self-registration | **Not Implemented** | Restaurant accounts are strictly created via Admin/Owner invitation only. |
+| Coupons, loyalty points, and customer reviews | **Not Implemented** | No promo-code, loyalty, or rating-submission endpoints exist. |
 
 ## Documentation
 
@@ -206,6 +233,27 @@ curl http://localhost:8000/api/auth/me \
 
 Missing, malformed, invalid-signature, or expired tokens return `HTTP 401 Unauthorized`.
 
+### 5. Demo / Test Login Credentials
+
+This repository does **not** ship with pre-seeded demo user accounts or hardcoded passwords. `backend/app/seed/seed_db.py` seeds only restaurants and dishes (`Restaurant` and `Dish` tables), and `backend/app/init_db.py` never creates default users.
+
+To test each role safely in your own environment:
+
+- **Customer account:** Register through `/signup` in the UI or call `POST /api/auth/signup` with your own email and password (as shown in step 1 above).
+- **Isolated evaluation customer (API/MCP):** Call `POST /api/eval/token` (step 3 above) to create a temporary evaluation user and receive a Bearer JWT.
+- **Platform OWNER account:** Run the CLI bootstrap helper with environment variables (never hardcoded):
+  ```powershell
+  cd backend
+  $env:OWNER_EMAIL="owner@example.com"
+  $env:OWNER_PASSWORD="<strong-password-min-10-chars>"
+  python -m app.init_owner
+  ```
+  On Render Free (no Shell access), temporarily set `INIT_OWNER_ON_STARTUP=true`, `OWNER_EMAIL`, and `OWNER_PASSWORD` for one deploy, then remove `OWNER_PASSWORD` and set `INIT_OWNER_ON_STARTUP=false`.
+- **Platform ADMIN account:** Run `python -m app.init_admin` with `ADMIN_EMAIL` and `ADMIN_PASSWORD` environment variables set (or create an admin from the OWNER-only `/admin/admins` page).
+- **Restaurant Owner / Manager account:** There is no public restaurant signup. Sign in as `OWNER` or `ADMIN`, invite the account from the Admin Console (`/admin/restaurants`, `/admin/owners`, or `/admin/managers`), open the invitation link (emailed via SMTP or copied via the authorized one-time fallback banner when SMTP is unset), set a password, and sign in at `/restaurant/login`.
+
+Never commit real credentials or reuse production passwords for testing.
+
 ## MCP Server
 
 Twiggy Genie exposes a Streamable HTTP MCP server at:
@@ -242,9 +290,14 @@ python -m pytest -v
 
 Latest verified backend test run (`cd backend; python -m pytest -v`):
 
-**153 passed, 0 failed, 4 skipped, 2 warnings in 481.58 seconds.**
+**156 passed, 0 failed, 4 skipped, 2 warnings in 587.67s (0:09:47).**
 
-- The `4` skipped tests are live PostgreSQL integration tests in `backend/tests/test_postgres_orders_checkout.py`, which require `TEST_DATABASE_URL` to be set.
+- The `4` skipped tests are live PostgreSQL integration tests in `backend/tests/test_postgres_orders_checkout.py`. They were skipped because `TEST_DATABASE_URL` was not set in the test runner environment; by design, those tests strictly refuse to fall back to `DATABASE_URL` or SQLite.
+- To run those 4 skipped tests, set `TEST_DATABASE_URL` to a dedicated PostgreSQL test database and run:
+  ```powershell
+  cd backend
+  python -m pytest -v tests/test_postgres_orders_checkout.py
+  ```
 - Frontend voice utility tests (`cd frontend; node --test tests/speechUtils.test.mjs`): **6/6 test groups passed.**
 - Frontend production build (`cd frontend; npm run build`): **`tsc -b && vite build` passed (`0` errors).**
 
@@ -292,6 +345,18 @@ The evaluation report and results are available here:
 
 - [EVAL_REPORT.md](eval/EVAL_REPORT.md)
 - [eval_results.json](eval/eval_results.json)
+
+## AI Usage Log
+
+This project uses AI both as a **runtime product feature** and as a **development assistant**:
+
+### Runtime AI (in the application)
+- **Google Gemini API (`GEMINI_MODEL`, default `gemini-2.5-flash`)** powers the Genie assistant (`/api/genie/chat`) via function calling across the 8 MCP tools. All safety checks (dietary/allergen validation, order preview, confirmation token checks, RBAC, and restaurant scoping) are enforced deterministically in backend code, not left to the LLM prompt.
+
+### AI-Assisted Development
+- **Coding assistant (Google Antigravity):** Used during development for code exploration, debugging, drafting targeted backend/frontend edits, writing and updating automated pytest and unit tests, PostgreSQL compatibility checks, Docker deployment configuration, security/history audits, and documentation updates.
+- **Human ownership & review:** Project requirements, business rules (such as multi-role separation, conservative handling of unknown allergens, and order-confirmation workflows), production environment variables (PostgreSQL, JWT secret, SMTP credentials, and initial OWNER bootstrap), manual review of diffs/proposals, explicit approval before database or code changes, and real inbox/deployment verification were performed and approved by the project author.
+- **Known verification boundary:** Physical Chrome microphone and speaker hardware tests were intentionally left as pending rather than simulated or claimed as passed.
 
 ## Security Notes
 
