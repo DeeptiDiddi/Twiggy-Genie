@@ -1,0 +1,92 @@
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from app.config import BACKEND_DIR, get_settings
+from app.database import SessionLocal, init_db
+from app.mcp_server import (
+    MCPDispatchMiddleware,
+    get_mcp_streamable_http_app,
+    mcp_session_lifespan,
+)
+from app.routers.admin import router as admin_router
+from app.routers.auth import router as auth_router
+from app.routers.cart import router as cart_router
+from app.routers.catalog import router as catalog_router
+from app.routers.genie import router as genie_router
+from app.routers.invitations import router as invitations_router
+from app.routers.orders import router as orders_router
+from app.routers.profile import router as profile_router
+from app.routers.restaurant_owner import router as restaurant_owner_router
+from app.services.order_simulator import run_order_simulator_loop
+
+settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
+    """Initialize DB tables, run the MCP session manager, and start the order simulator."""
+    init_db()
+    simulator_task: asyncio.Task[None] | None = None
+    is_dev_env = settings.app_env.strip().lower() in {"development", "dev"}
+    if settings.order_simulator_enabled and is_dev_env:
+        session_factory = getattr(fastapi_app.state, "db_session_factory", SessionLocal)
+        simulator_task = asyncio.create_task(
+            run_order_simulator_loop(
+                session_factory,
+                interval_seconds=settings.order_simulator_interval_seconds,
+            )
+        )
+    async with mcp_session_lifespan():
+        try:
+            yield
+        finally:
+            if simulator_task is not None:
+                simulator_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await simulator_task
+
+
+app = FastAPI(
+    title=settings.app_name,
+    debug=settings.debug,
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    MCPDispatchMiddleware,
+    mcp_app_provider=get_mcp_streamable_http_app,
+    session_factory_provider=lambda: getattr(app.state, "db_session_factory", SessionLocal),
+)
+# CORSMiddleware added last so it runs outermost (handles OPTIONS preflight on /mcp too).
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(admin_router)
+app.include_router(auth_router)
+app.include_router(profile_router)
+app.include_router(catalog_router)
+app.include_router(cart_router)
+app.include_router(orders_router)
+app.include_router(restaurant_owner_router)
+app.include_router(invitations_router)
+app.include_router(genie_router)
+
+_uploads_dir = BACKEND_DIR / "uploads"
+_uploads_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=str(_uploads_dir)), name="uploads")
+
+
+@app.get("/api/health", tags=["health"])
+def health_check() -> dict[str, str]:
+    return {"status": "ok", "app": settings.app_name}
