@@ -1,30 +1,40 @@
 # Twiggy Genie
 
-Full-stack AI food ordering platform (FastAPI + SQLite/SQLAlchemy + MCP + Gemini + React/Vite/Tailwind).
+**AI-powered food ordering platform** built with FastAPI, SQLite, SQLAlchemy, MCP, Gemini, React, Vite, and Tailwind CSS.
 
-> Status: **Modules 1–8 complete** — full-stack AI food ordering platform with FastAPI Commerce API, official Streamable HTTP MCP Server (`/mcp`), Genie AI Agent (`/api/genie/chat`), 35-scenario evaluation harness, React + Vite + Tailwind frontend, and architecture docs.
+Twiggy Genie allows users to discover restaurants, explore menus, manage carts, preview orders, and place orders through a web interface or an AI assistant connected through the Model Context Protocol (MCP).
 
----
+## Project Features
+
+- FastAPI commerce API with SQLite and SQLAlchemy.
+- Streamable HTTP MCP server at `/mcp`.
+- Genie AI Agent using Gemini function calling.
+- Eight MCP tools for restaurant discovery and order management.
+- Authentication and personalized dietary profiles.
+- Dietary and allergen filtering.
+- Order preview and explicit confirmation before placement.
+- High-value order confirmation safeguards.
+- React, Vite, and Tailwind CSS frontend.
+- Scripted end-to-end evaluation harness.
 
 ## Documentation
-- [ARCHITECTURE.md](file:///c:/Users/deept/Desktop/Twiggy-Genie/ARCHITECTURE.md) — System diagrams, security layers, confirmation flow, and limitations
-- [DATASET_ANALYSIS.md](file:///c:/Users/deept/Desktop/Twiggy-Genie/DATASET_ANALYSIS.md) — Read-only audit of `dataset/`
-- [DATABASE_SCHEMA.md](file:///c:/Users/deept/Desktop/Twiggy-Genie/DATABASE_SCHEMA.md) — SQLite schema (`8` tables), constraints, indexes, and seeding
-- [COMMERCE_API.md](file:///c:/Users/deept/Desktop/Twiggy-Genie/COMMERCE_API.md) — Restaurants, menus, ETA, safety engine, cart, orders & simulator
-- [MCP_SERVER.md](file:///c:/Users/deept/Desktop/Twiggy-Genie/MCP_SERVER.md) — Streamable HTTP `/mcp` server, auth, and all 8 tools
-- [GENIE_AGENT.md](file:///c:/Users/deept/Desktop/Twiggy-Genie/GENIE_AGENT.md) — Gemini function calling, `/api/genie/chat`, guardrails & prompt-injection defense
-- [eval/EVAL_REPORT.md](file:///c:/Users/deept/Desktop/Twiggy-Genie/eval/EVAL_REPORT.md) — 35-scenario end-to-end evaluation report
 
----
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System architecture, security layers, confirmation flow, and limitations.
+- [DATASET_ANALYSIS.md](DATASET_ANALYSIS.md) — Dataset audit and analysis.
+- [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) — SQLite schema, constraints, indexes, and seeding.
+- [COMMERCE_API.md](COMMERCE_API.md) — Restaurants, menus, ETA, safety engine, carts, and orders.
+- [MCP_SERVER.md](MCP_SERVER.md) — Streamable HTTP MCP server, authentication, and tools.
+- [GENIE_AGENT.md](GENIE_AGENT.md) — Gemini function calling, Genie API, guardrails, and prompt-injection defense.
+- [eval/EVAL_REPORT.md](eval/EVAL_REPORT.md) — End-to-end evaluation report.
 
-## Project Layout
+## Project Structure
 
 ```text
 Twiggy-Genie/
-├── dataset/            # Read-only supplied restaurants, dishes & intents
-├── backend/            # FastAPI + SQLAlchemy + SQLite + MCP server + Genie agent + pytest
-├── eval/               # End-to-end evaluation script & reports (run_eval.py, EVAL_REPORT.md)
-├── frontend/           # React + Vite + Tailwind CSS TypeScript SPA
+├── backend/            # FastAPI, SQLAlchemy, SQLite, MCP, Genie Agent
+├── dataset/            # Restaurant, dish, and intent datasets
+├── eval/               # Evaluation scripts and reports
+├── frontend/           # React + Vite + Tailwind CSS
 ├── ARCHITECTURE.md
 ├── COMMERCE_API.md
 ├── DATABASE_SCHEMA.md
@@ -34,71 +44,95 @@ Twiggy-Genie/
 └── README.md
 ```
 
----
-
 ## Environment Variables
 
-Copy `backend/.env.example` to `backend/.env` and set your own secrets (never commit `.env`):
+Copy `backend/.env.example` to `backend/.env` and configure your own values.
+
+Never commit your actual `.env` file or expose API keys and secrets.
 
 | Variable | Description | Default / Example |
 |---|---|---|
 | `APP_NAME` | FastAPI application title | `Twiggy Genie API` |
-| `APP_ENV` | Environment (`development` / `production`) | `development` |
+| `APP_ENV` | Application environment | `development` |
 | `DEBUG` | FastAPI debug mode | `true` |
 | `DATABASE_URL` | SQLAlchemy database URL | `sqlite:///./twiggy_genie.db` |
-| `DATASET_DIR` | Path to dataset folder (relative to `backend/`) | `../dataset` |
-| `JWT_SECRET_KEY` | Strong random secret for signing JWTs (**required in production**) | `CHANGE_ME_TO_A_STRONG_RANDOM_SECRET` |
+| `DATASET_DIR` | Dataset directory relative to backend | `../dataset` |
+| `JWT_SECRET_KEY` | JWT signing secret | Set a strong random value |
 | `JWT_ALGORITHM` | JWT signing algorithm | `HS256` |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | JWT access token lifetime | `60` |
-| `ORDER_CONFIRMATION_TTL_SECONDS` | Expiring `preview_order` token lifetime | `300` |
-| `AVG_DELIVERY_SPEED_KMH` | Assumed speed for Haversine travel ETA | `25.0` |
-| `DELIVERY_BASE_FEE` | Base delivery fee (INR) | `25` |
-| `DELIVERY_FEE_PER_KM` | Distance fee component (INR/km) | `5` |
-| `HIGH_VALUE_ORDER_THRESHOLD` | Threshold triggering high-value warning | `2000` |
-| `ORDER_SIMULATOR_ENABLED` | Enable background order status simulator | `true` |
-| `ORDER_SIMULATOR_INTERVAL_SECONDS` | Seconds per simulated status transition | `5.0` |
-| `GEMINI_API_KEY` | Gemini API key (used by Genie AI Agent) | `your_gemini_api_key_here` |
-| `GEMINI_MODEL` | Gemini model name | `gemini-2.5-flash` |
-| `GEMINI_TIMEOUT_SECONDS` | Gemini / MCP request timeout (seconds) | `30.0` |
-| `GEMINI_MAX_TOOL_ROUNDS` | Max tool-calling rounds per chat turn | `8` |
-| `MCP_SERVER_URL` | Optional remote `/mcp` URL (blank = in-process) | `` |
-| `CORS_ORIGINS` | Comma-separated allowed origins | `http://localhost:5173,http://127.0.0.1:5173` |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime | `60` |
+| `ORDER_CONFIRMATION_TTL_SECONDS` | Order preview confirmation lifetime | `300` |
+| `AVG_DELIVERY_SPEED_KMH` | Assumed delivery speed | `25.0` |
+| `DELIVERY_BASE_FEE` | Base delivery fee in INR | `25` |
+| `DELIVERY_FEE_PER_KM` | Distance-based delivery fee | `5` |
+| `HIGH_VALUE_ORDER_THRESHOLD` | High-value order threshold in INR | `2000` |
+| `ORDER_SIMULATOR_ENABLED` | Enable order status simulator | `true` |
+| `ORDER_SIMULATOR_INTERVAL_SECONDS` | Simulator transition interval | `5.0` |
+| `GEMINI_API_KEY` | Gemini API key | Your API key |
+| `GEMINI_MODEL` | Gemini model | `gemini-2.5-flash` |
+| `GEMINI_TIMEOUT_SECONDS` | Gemini request timeout | `30.0` |
+| `GEMINI_MAX_TOOL_ROUNDS` | Maximum tool-calling rounds | `8` |
+| `MCP_SERVER_URL` | Optional remote MCP server URL | Blank for in-process mode |
+| `CORS_ORIGINS` | Allowed frontend origins | Local frontend URLs |
 
-> In `development`, if `JWT_SECRET_KEY` is unset or left as the placeholder, the server generates an ephemeral random secret per process and logs a warning. For persistent local tokens, generate a strong key into `backend/.env` (which is gitignored — never commit it):
->
-> ```powershell
-> python -c "import secrets; print(secrets.token_urlsafe(48))"
-> ```
->
-> In `production`, the application fails fast with a `RuntimeError` if `JWT_SECRET_KEY` is missing or still set to the placeholder value.
+For production, configure a persistent, strong `JWT_SECRET_KEY`. Never use placeholder secrets in production.
 
----
+Generate a random secret locally with:
 
-## Local Setup & Run
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+## Local Setup and Run
+
+### Backend
 
 ```powershell
 cd backend
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 python -m app.init_db
-uvicorn app.main:app --reload
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Run tests:
+Backend health endpoint:
+
+```text
+http://127.0.0.1:8000/api/health
+```
+
+### Frontend
+
+Open another terminal:
 
 ```powershell
-cd backend
-python -m pytest -v
+cd frontend
+npm install
+npx vite --host 127.0.0.1 --port 5173
 ```
 
----
+Frontend:
 
-## Authentication & Profile API
+```text
+http://127.0.0.1:5173
+```
 
-Supported `diet` values: `veg`, `nonveg`, `jain`, `eggetarian` (normalized to `egg`).
+The local Vite development server proxies `/api` and `/mcp` requests to the backend.
 
-### 1. Signup — `POST /api/auth/signup`
-Request:
+## Authentication and Profile API
+
+Supported diet values:
+
+- `veg`
+- `nonveg`
+- `jain`
+- `eggetarian` (normalized to `egg`)
+
+### 1. Signup
+
+`POST /api/auth/signup`
+
+Example request:
+
 ```json
 {
   "email": "user@example.com",
@@ -111,133 +145,172 @@ Request:
   "default_budget": 500
 }
 ```
-Response (`201 Created`):
-```json
-{
-  "access_token": "<jwt>",
-  "token_type": "bearer",
-  "user": {
-    "id": "...",
-    "email": "user@example.com",
-    "full_name": "Asha Nair",
-    "diet": "veg",
-    "allergens": ["peanuts"],
-    "city": "Bengaluru",
-    "default_budget": 500,
-    "address": "12 MG Road",
-    "lat": null,
-    "lng": null,
-    "is_eval_user": false,
-    "created_at": "...",
-    "updated_at": "..."
-  }
-}
-```
 
-### 2. Login — `POST /api/auth/login`
-Request:
+Returns an access token and user profile.
+
+### 2. Login
+
+`POST /api/auth/login`
+
+Example request:
+
 ```json
 {
   "email": "user@example.com",
   "password": "StrongPassword123!"
 }
 ```
-Response (`200 OK`): same format as signup (`access_token`, `token_type`, `user`).
 
-### 3. Mandatory Evaluation Token — `POST /api/eval/token`
-Creates a fresh isolated user on every request (no signup/login required) and returns a Bearer JWT.
+Returns an access token and user profile.
 
-Request:
+### 3. Evaluation Token
+
+`POST /api/eval/token`
+
+Creates an isolated evaluation user and returns a Bearer JWT.
+
+Example request:
+
 ```json
 {
   "diet": "veg",
   "allergens": ["peanuts"],
-  "city": "Kakinada",
+  "city": "Bengaluru",
   "budget": 500
 }
 ```
-Response (`200 OK`):
+
+Example response:
+
 ```json
 {
   "token": "<jwt>"
 }
 ```
 
-### 4. Using Bearer Authentication
-Pass the JWT from `/api/auth/signup`, `/api/auth/login`, or `/api/eval/token` in the `Authorization` header:
+### 4. Bearer Authentication
+
+Pass the returned JWT in the `Authorization` header:
+
+```http
+Authorization: Bearer <jwt>
+```
+
+Example:
 
 ```bash
 curl http://localhost:8000/api/auth/me \
   -H "Authorization: Bearer <jwt>"
-
-curl http://localhost:8000/api/profile \
-  -H "Authorization: Bearer <jwt>"
-
-curl -X PUT http://localhost:8000/api/profile \
-  -H "Authorization: Bearer <jwt>" \
-  -H "Content-Type: application/json" \
-  -d '{"diet": "jain", "allergens": ["gluten"], "default_budget": 400}'
 ```
 
 Missing, malformed, invalid-signature, or expired tokens return `HTTP 401 Unauthorized`.
 
----
+## MCP Server
 
-## MCP Server (`/mcp`)
+Twiggy Genie exposes a Streamable HTTP MCP server at:
 
-Twiggy Genie exposes an official Python MCP SDK **Streamable HTTP** server at `http://localhost:8000/mcp` (and `/mcp/`) using the same per-user Bearer JWT authentication.
+```text
+http://localhost:8000/mcp
+```
 
-- Registered tools (exact names): `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
-- Quick test after obtaining a token from `/api/auth/login` or `/api/eval/token`:
-  ```bash
-  curl -X POST http://localhost:8000/mcp \
-    -H "Authorization: Bearer <jwt>" \
-    -H "Accept: application/json, text/event-stream" \
-    -H "Content-Type: application/json" \
-    -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-  ```
-- See [MCP_SERVER.md](file:///c:/Users/deept/Desktop/Twiggy-Genie/MCP_SERVER.md) for input schemas, output examples, error handling, and Python MCP client usage.
+The server uses per-user Bearer JWT authentication.
 
----
+### Registered MCP Tools
 
-## Verified Test Results (Modules 1–5)
+1. `search_restaurants`
+2. `get_menu`
+3. `add_to_cart`
+4. `view_cart`
+5. `preview_order`
+6. `place_order`
+7. `track_order`
+8. `cancel_order`
 
-Command: `Set-Location backend; python -m pytest -v`
+Order placement requires a valid confirmation ID returned by `preview_order`.
 
-- **Status:** **`62 passed, 0 failed, 2 warnings in 47.04s`**
-  - Module 1 (`tests/test_database.py`): `10` passed
-  - Module 2 (`tests/test_auth.py`): `19` passed
-  - Module 3 (`tests/test_commerce.py`): `16` passed
-  - Module 4 (`tests/test_mcp.py`): `6` passed
-  - Module 5 (`tests/test_genie.py`): `11` passed
-- **Database integrity (`backend/twiggy_genie.db`):** `8` tables, `120` restaurants, `3,000` dishes, `PRAGMA integrity_check = ok`, `PRAGMA foreign_key_check = []`.
+See [MCP_SERVER.md](MCP_SERVER.md) for tool schemas, request examples, and error handling.
 
----
+## Testing
 
-## Frontend Setup & Run (Module 7)
+Run backend tests:
+
+```powershell
+cd backend
+python -m pytest -v
+```
+
+The README previously recorded this test run for Modules 1–5:
+
+**62 passed, 0 failed, 2 warnings in 47.04 seconds.**
+
+This is a historical result, not a claim about the latest test run. Update this section after running the current test suite.
+
+## Frontend Build
+
+Build the frontend for production:
 
 ```powershell
 cd frontend
 npm install
-npx vite --host 127.0.0.1 --port 5173
+npm run build
 ```
 
-- Production build (`tsc -b && vite build`): `npm run build` (output in `frontend/dist/`).
-- Local dev proxies `/api` and `/mcp` to `http://127.0.0.1:8000` (configured in [vite.config.ts](file:///c:/Users/deept/Desktop/Twiggy-Genie/frontend/vite.config.ts)).
-- Pages: `/login`, `/signup`, `/restaurants`, `/restaurants/:restaurantId`, `/cart`, `/orders`, `/genie`, `/profile`.
-- **Note:** On Windows PowerShell, prefer `npx vite --host 127.0.0.1 --port 5173` rather than `npm run dev -- --host ...` if flags are stripped by npm.
+The production build is generated in `frontend/dist/`.
 
----
+## End-to-End Evaluation
 
-## End-to-End Evaluation (Module 6)
+The project includes scripted and live Gemini evaluation modes.
+
+### Scripted evaluation
 
 ```powershell
-# Repeatable scripted Gemini mode (exercises real /api/eval/token, /api/genie/chat, and /mcp)
 python eval/run_eval.py --mode scripted
+```
 
-# Live Gemini API mode (requires valid GEMINI_API_KEY in backend/.env)
+### Live Gemini evaluation
+
+Requires a valid `GEMINI_API_KEY` in `backend/.env`.
+
+```powershell
 python eval/run_eval.py --mode live
 ```
 
-- **Latest verified run (`scripted` mode, `2026-12-23T17:36:02Z`):** **`35` total (`25` from `dataset/intents.json` + `10` supplementary), `35` passed, `0` failed, `0` skipped — `100.0%`**.
-- Reports: [eval/EVAL_REPORT.md](file:///c:/Users/deept/Desktop/Twiggy-Genie/eval/EVAL_REPORT.md) and [eval/eval_results.json](file:///c:/Users/deept/Desktop/Twiggy-Genie/eval/eval_results.json).
+### Previously recorded evaluation result
+
+The recorded scripted evaluation run on `2026-12-23T17:36:02Z` reported:
+
+- Total scenarios: 35
+- Passed: 35
+- Failed: 0
+- Skipped: 0
+- Reported success rate: 100%
+
+The evaluation report and results are available here:
+
+- [EVAL_REPORT.md](eval/EVAL_REPORT.md)
+- [eval_results.json](eval/eval_results.json)
+
+## Security Notes
+
+- Keep `.env` files private.
+- Use strong production JWT secrets.
+- Authenticate MCP requests using Bearer tokens.
+- Require explicit confirmation before placing an order.
+- Validate dietary and allergen constraints.
+- Do not expose credentials in source code or public repositories.
+
+## Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| Backend | Python, FastAPI, SQLAlchemy |
+| Database | SQLite |
+| AI | Gemini |
+| Agent integration | MCP, Python MCP SDK |
+| Frontend | React, TypeScript, Vite |
+| Styling | Tailwind CSS |
+| Testing | Pytest, scripted evaluation |
+
+---
+
+**Repository:** [Twiggy Genie on GitHub](https://github.com/DeeptiDiddi/Twiggy-Genie)
