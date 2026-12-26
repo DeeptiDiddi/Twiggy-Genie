@@ -373,3 +373,62 @@ def test_expired_revoked_and_smtp_failure_handling(inv_env):
             assert smtp_tok not in blob
             assert resend_tok not in blob
             assert latest_tok not in blob
+
+
+def test_validate_handles_json_string_restaurant_ids_and_redacts_500_logs(inv_env, caplog):
+    """Regression: double-encoded restaurant_ids validate cleanly, and unexpected errors log traceback without token."""
+    import json
+    import app.routers.invitations as inv_mod
+
+    client, Session, monkeypatch = inv_env
+    captured: list[str] = []
+    monkeypatch.setattr(
+        inv_mod,
+        "send_invitation_email",
+        lambda **kw: (captured.append(kw["invite_url"].split("invite_token=", 1)[1]) or False),
+    )
+    monkeypatch.setenv("APP_ENV", "production")
+    get_settings.cache_clear()
+    oh = _login(client, "p5-owner@example.com", "P5OwnerPass1!")
+
+    res = client.post(
+        "/api/admin/invitations",
+        headers=oh,
+        json={
+            "email": "jsonstr@example.com",
+            "full_name": "JSON Str User",
+            "role": "restaurant_owner",
+            "restaurant_ids": ["R004"],
+        },
+    )
+    assert res.status_code == 201
+    inv_id = res.json()["id"]
+    raw_tok = captured[-1]
+
+    # Simulate restaurant_ids stored as a JSON-encoded string in DB
+    with Session() as db:
+        row = db.get(AccountInvitation, inv_id)
+        assert row is not None
+        row.restaurant_ids = json.dumps(["R004"])  # type: ignore[assignment]
+        db.add(row)
+        db.commit()
+
+    val = client.get("/api/invitations/validate", params={"token": raw_tok})
+    assert val.status_code == 200
+    assert val.json()["valid"] is True
+    assert val.json()["restaurant_names"] == ["Royal Corner 4"]
+
+    # Simulate unexpected backend exception during validate -> returns clean JSON 500 & logs traceback WITHOUT raw token
+    def boom(_db, _tok):
+        raise RuntimeError("Simulated DB failure")
+
+    monkeypatch.setattr(inv_mod, "_check_invitation_token", boom)
+    with caplog.at_level(logging.ERROR):
+        err_resp = client.get("/api/invitations/validate", params={"token": raw_tok})
+    assert err_resp.status_code == 500
+    assert err_resp.headers.get("content-type", "").startswith("application/json")
+    assert "Could not verify invitation right now" in err_resp.json()["detail"]
+    assert "Unhandled error while validating invitation token (token redacted)." in caplog.text
+    assert "Simulated DB failure" in caplog.text
+    assert raw_tok not in caplog.text
+    assert raw_tok not in err_resp.text

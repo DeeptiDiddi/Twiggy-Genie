@@ -147,12 +147,14 @@ export const restaurantOwnerApi = {
   validateInvitation: (token: string) =>
     apiRequest<InvitationValidateResponse>(
       `/api/invitations/validate?token=${encodeURIComponent(token)}`,
+      { auth: false },
     ),
 
   acceptInvitation: (payload: { token: string; password: string; full_name?: string }) =>
     apiRequest<AuthTokenResponse>("/api/invitations/accept", {
       method: "POST",
       body: payload,
+      auth: false,
     }),
 
   staff: (restaurantId?: string) =>

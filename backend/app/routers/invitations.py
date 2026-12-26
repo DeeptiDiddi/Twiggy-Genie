@@ -8,6 +8,8 @@ Raw tokens are NEVER stored in the DB, logged, or returned in production respons
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -32,6 +34,7 @@ from app.services.email import send_invitation_email
 from app.services.orders import as_utc
 
 router = APIRouter(tags=["invitations"])
+logger = logging.getLogger(__name__)
 
 _ALLOWED_INVITE_ROLES = {"restaurant_owner", "restaurant_manager"}
 _ROLE_LABELS = {
@@ -71,6 +74,24 @@ def _expire_if_overdue(db: Session, inv: AccountInvitation) -> AccountInvitation
     return inv
 
 
+def _extract_restaurant_ids(raw: object) -> list[str]:
+    """Safely normalize stored restaurant_ids JSON across SQLite/PostgreSQL formats."""
+    if raw is None:
+        return []
+    parsed: object = raw
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return []
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            return [stripped]
+    if isinstance(parsed, (list, tuple, set)):
+        return [str(v).strip() for v in parsed if isinstance(v, str) and v.strip()]
+    return []
+
+
 def _restaurant_names_map(db: Session, restaurant_ids: list[str]) -> dict[str, str]:
     if not restaurant_ids:
         return {}
@@ -86,7 +107,7 @@ def _serialize_invitation(
     dev_invite_token: str | None = None,
     manual_invite_url: str | None = None,
 ) -> "InvitationRead":
-    rids = list(inv.restaurant_ids) if isinstance(inv.restaurant_ids, list) else []
+    rids = _extract_restaurant_ids(inv.restaurant_ids)
     return InvitationRead(
         id=inv.id,
         email=inv.email,
@@ -228,7 +249,7 @@ def admin_list_invitations(
         sf = status_filter.strip().lower()
         rows = [inv for inv in rows if inv.status == sf]
 
-    all_rids = sorted({rid for inv in rows for rid in (inv.restaurant_ids or [])})
+    all_rids = sorted({rid for inv in rows for rid in _extract_restaurant_ids(inv.restaurant_ids)})
     name_map = _restaurant_names_map(db, all_rids)
     return [_serialize_invitation(inv, name_map) for inv in rows]
 
@@ -362,13 +383,14 @@ def admin_resend_invitation(
     db.commit()
     db.refresh(inv)
 
-    name_map = _restaurant_names_map(db, list(inv.restaurant_ids or []))
+    inv_rids = _extract_restaurant_ids(inv.restaurant_ids)
+    name_map = _restaurant_names_map(db, inv_rids)
     invite_url = f"{settings.app_frontend_url.rstrip('/')}/restaurant/login?invite_token={raw_token}"
     email_sent = send_invitation_email(
         to_email=inv.email,
         full_name=inv.full_name,
         role_label=_ROLE_LABELS[inv.role],
-        restaurant_names=[name_map.get(rid, rid) for rid in (inv.restaurant_ids or [])],
+        restaurant_names=[name_map.get(rid, rid) for rid in inv_rids],
         invite_url=invite_url,
         expires_hours=settings.invitation_ttl_hours,
     )
@@ -411,7 +433,7 @@ def admin_revoke_invitation(
     db.commit()
     db.refresh(inv)
 
-    name_map = _restaurant_names_map(db, list(inv.restaurant_ids or []))
+    name_map = _restaurant_names_map(db, _extract_restaurant_ids(inv.restaurant_ids))
     return _serialize_invitation(inv, name_map)
 
 
@@ -420,20 +442,32 @@ def validate_invitation_token(
     db: Annotated[Session, Depends(get_db)],
     token: str = Query(..., min_length=16, max_length=256),
 ) -> InvitationValidateResponse:
-    """Validate an invitation token without echoing raw tokens in responses."""
-    inv, reason = _check_invitation_token(db, token)
-    if inv is None or reason is not None:
-        return InvitationValidateResponse(valid=False, reason=reason)
-    name_map = _restaurant_names_map(db, list(inv.restaurant_ids or []))
-    return InvitationValidateResponse(
-        valid=True,
-        email=inv.email,
-        full_name=inv.full_name,
-        role=inv.role,
-        role_label=_ROLE_LABELS.get(inv.role, inv.role),
-        restaurant_names=[name_map.get(rid, rid) for rid in (inv.restaurant_ids or [])],
-        expires_at=as_utc(inv.expires_at),
-    )
+    """Validate an invitation token without echoing raw tokens in responses or logs."""
+    try:
+        inv, reason = _check_invitation_token(db, token)
+        if inv is None or reason is not None:
+            return InvitationValidateResponse(valid=False, reason=reason)
+        rids = _extract_restaurant_ids(inv.restaurant_ids)
+        name_map = _restaurant_names_map(db, rids)
+        return InvitationValidateResponse(
+            valid=True,
+            email=inv.email,
+            full_name=inv.full_name,
+            role=inv.role,
+            role_label=_ROLE_LABELS.get(inv.role, inv.role),
+            restaurant_names=[name_map.get(rid, rid) for rid in rids],
+            expires_at=as_utc(inv.expires_at),
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        db.rollback()
+        # Never log raw invitation tokens, query strings, passwords, or secrets.
+        logger.exception("Unhandled error while validating invitation token (token redacted).")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not verify invitation right now. Please try again or contact an administrator.",
+        )
 
 
 @router.post("/api/invitations/accept", response_model=AuthTokenResponse)
@@ -442,74 +476,89 @@ def accept_invitation(
     db: Annotated[Session, Depends(get_db)],
 ) -> AuthTokenResponse:
     """Accept a valid single-use invitation, create the active account & assignments, and sign in."""
-    inv, reason = _check_invitation_token(db, payload.token)
-    if inv is None or reason is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=reason or "This invitation link is invalid.",
-        )
-
-    if db.scalar(select(User).where(User.email == inv.email)) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists.",
-        )
-
-    rids = list(inv.restaurant_ids or [])
-    rests = db.scalars(select(Restaurant).where(Restaurant.id.in_(rids))).all()
-    if len(rests) != len(rids):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="One or more assigned restaurants are no longer available. Contact an administrator.",
-        )
-
-    primary_city = rests[0].city if rests else "Hyderabad"
-    final_name = (payload.full_name.strip() if payload.full_name and payload.full_name.strip() else inv.full_name)
-
-    user = User(
-        email=inv.email,
-        password_hash=hash_password(payload.password),
-        full_name=final_name,
-        city=primary_city,
-        diet="veg",
-        allergens=[],
-        role=inv.role,
-        is_active=True,
-        is_eval_user=False,
-    )
-    db.add(user)
-    db.flush()
-
-    for rest in rests:
-        db.add(
-            RestaurantAssignment(
-                user_id=user.id,
-                restaurant_id=rest.id,
-                assignment_role=inv.role,
-                assigned_by_user_id=inv.invited_by_user_id,
+    try:
+        inv, reason = _check_invitation_token(db, payload.token)
+        if inv is None or reason is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=reason or "This invitation link is invalid.",
             )
+
+        if db.scalar(select(User).where(User.email == inv.email)) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists.",
+            )
+
+        rids = _extract_restaurant_ids(inv.restaurant_ids)
+        rests = db.scalars(select(Restaurant).where(Restaurant.id.in_(rids))).all() if rids else []
+        if not rids or len(rests) != len(rids):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="One or more assigned restaurants are no longer available. Contact an administrator.",
+            )
+
+        primary_city = rests[0].city if rests else "Hyderabad"
+        final_name = (
+            payload.full_name.strip()
+            if payload.full_name and payload.full_name.strip()
+            else inv.full_name
         )
-        if rest.owner_user_id is None:
-            rest.owner_user_id = user.id
-            db.add(rest)
 
-    inv.status = "accepted"
-    inv.accepted_at = datetime.now(timezone.utc)
-    inv.accepted_user_id = user.id
-    db.add(inv)
-    record_audit_log(
-        db,
-        actor=user,
-        action="invitation.accepted",
-        target_type="invitation",
-        target_id=inv.id,
-        details={"email": inv.email, "role": inv.role, "restaurant_ids": rids},
-    )
-    db.commit()
-    db.refresh(user)
+        user = User(
+            email=inv.email,
+            password_hash=hash_password(payload.password),
+            full_name=final_name,
+            city=primary_city,
+            diet="veg",
+            allergens=[],
+            role=inv.role,
+            is_active=True,
+            is_eval_user=False,
+        )
+        db.add(user)
+        db.flush()
 
-    token = create_access_token(
-        subject=user.id,
-        extra_claims={"is_eval_user": False, "role": user.role},
-    )
-    return AuthTokenResponse(access_token=token, user=UserRead.model_validate(user))
+        for rest in rests:
+            db.add(
+                RestaurantAssignment(
+                    user_id=user.id,
+                    restaurant_id=rest.id,
+                    assignment_role=inv.role,
+                    assigned_by_user_id=inv.invited_by_user_id,
+                )
+            )
+            if rest.owner_user_id is None:
+                rest.owner_user_id = user.id
+                db.add(rest)
+
+        inv.status = "accepted"
+        inv.accepted_at = datetime.now(timezone.utc)
+        inv.accepted_user_id = user.id
+        db.add(inv)
+        record_audit_log(
+            db,
+            actor=user,
+            action="invitation.accepted",
+            target_type="invitation",
+            target_id=inv.id,
+            details={"email": inv.email, "role": inv.role, "restaurant_ids": rids},
+        )
+        db.commit()
+        db.refresh(user)
+
+        token = create_access_token(
+            subject=user.id,
+            extra_claims={"is_eval_user": False, "role": user.role},
+        )
+        return AuthTokenResponse(access_token=token, user=UserRead.model_validate(user))
+    except HTTPException:
+        raise
+    except Exception:
+        db.rollback()
+        # Never log raw invitation tokens, passwords, or secrets.
+        logger.exception("Unhandled error while accepting invitation (credentials redacted).")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not activate invitation right now. Please try again or contact an administrator.",
+        )
