@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -9,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import BACKEND_DIR, get_settings
 from app.database import SessionLocal, init_db
+from app.seed.seed_db import seed_database
 from app.mcp_server import (
     MCPDispatchMiddleware,
     get_mcp_streamable_http_app,
@@ -26,12 +28,21 @@ from app.routers.restaurant_owner import router as restaurant_owner_router
 from app.services.order_simulator import run_order_simulator_loop
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize DB tables, run the MCP session manager, and start the order simulator."""
+    """Initialize DB tables, seed dataset idempotently, run MCP, and start the order simulator."""
     init_db()
+    session_factory = getattr(fastapi_app.state, "db_session_factory", SessionLocal)
+    try:
+        with session_factory() as db:
+            report = seed_database(db, dataset_dir=None, fmt="auto")
+        logger.info("\n%s", report.format_text())
+    except Exception:
+        logger.exception("Automatic dataset seeding failed during application startup.")
+        raise
     simulator_task: asyncio.Task[None] | None = None
     is_dev_env = settings.app_env.strip().lower() in {"development", "dev"}
     if settings.order_simulator_enabled and is_dev_env:
